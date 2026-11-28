@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 const User = require("../models/User");
 const Message = require("../models/Message");
-const { decrypt } = require("../utils/crypto");
+const { previewText } = require("../utils/attachments");
 const { toListUser, escapeRegex } = require("../utils/sanitize");
 const { emitToUser } = require("../socket/socket");
 
@@ -137,7 +137,7 @@ exports.getConnections = async (req, res) => {
                 lastMessage: s
                     ? s.last.deletedForEveryone
                         ? "🚫 This message was deleted"
-                        : decrypt(s.last.content).slice(0, 120)
+                        : previewText(s.last).slice(0, 120)
                     : null,
                 lastMessageAt: s ? s.last.createdAt : null,
                 lastMessageFromMe: s ? toId(s.last.sender) === toId(me._id) : false,

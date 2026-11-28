@@ -1,5 +1,10 @@
 const mongoose = require("mongoose");
 
+// a message needs text unless it has an attachment
+function needsText() {
+    return !this.attachment || !this.attachment.url;
+}
+
 const MessageSchema = new mongoose.Schema(
     {
         sender: {
@@ -16,19 +21,24 @@ const MessageSchema = new mongoose.Schema(
             index: true,
         },
 
+        // Text (encrypted). Optional only when the message carries an attachment (a photo without caption).
         content: {
-            data: {
-                type: String,
-                required: true,
-            },
-            iv: {
-                type: String,
-                required: true,
-            },
-            tag: {
-                type: String,
-                required: true,
-            },
+            data: { type: String, required: needsText },
+            iv: { type: String, required: needsText },
+            tag: { type: String, required: needsText },
+        },
+
+        // File / image stored in Cloudinary — only its URL and details live in MongoDB
+        attachment: {
+            url: { type: String },
+            publicId: { type: String },
+            resourceType: { type: String, enum: ["image", "raw"] },
+            kind: { type: String, enum: ["image", "file"] },
+            name: { type: String },
+            mimeType: { type: String },
+            bytes: { type: Number },
+            width: { type: Number },
+            height: { type: Number },
         },
 
         // -----------------------------

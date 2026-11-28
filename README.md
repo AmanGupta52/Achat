@@ -34,7 +34,8 @@ Each folder is an independent npm project with its own `package.json`. GitHub Ac
 - **Emoji reactions** (one per person, tap yours to remove it)
 - **Edit** a sent message (15 minute window, shows "edited")
 - **Delete for me** or **delete for everyone** (the stored text is erased)
-- **Search inside a chat**, with next / previous match and jump to old messages
+- **Photos, files and documents** (up to 9 MB each): pick, paste or drag them in; they upload straight to Cloudinary with a progress bar, photos are compressed first so sending is fast. See [Photos and files](#photos-and-files-cloudinary)
+- **Search inside a chat**, with next / previous match and jump to old messages (also finds file names)
 - Paginated history (latest 50, older pages load as you scroll up)
 - Desktop notifications and an unread count in the tab title: `(3) Achat`
 - Dark mode, mobile layout
@@ -84,10 +85,43 @@ From the repository root you can also use the shortcuts `npm run install:all`, `
 | `GOOGLE_CLIENT_ID` | no | enables Google sign-in on the website |
 | `GOOGLE_CLIENT_SECRET` | for the app | enables Google sign-in in the Android app |
 | `BACKEND_PUBLIC_URL` | no | public URL of the API for Google's redirect (auto-detected on Render) |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (or one `CLOUDINARY_URL`) | for photos & files | see [Photos and files](#photos-and-files-cloudinary) |
+| `MAX_UPLOAD_MB` | no | max size per file in MB (default 9) |
+| `CLOUDINARY_FOLDER` | no | the one Cloudinary folder everything goes into (default `Achat`) |
 | `EDIT_WINDOW_MINUTES` | no | how long a message can be edited (default 15) |
 | `REDIS_URL` | no | run several backend instances (see below) |
 | `KEEP_ALIVE_URL` / `KEEP_ALIVE=false` | no | self-ping control (see below) |
 | `TRUST_PROXY` | no | set to `1` behind a reverse proxy |
+
+## Photos and files (Cloudinary)
+
+Images, PDFs, Office documents, text, audio, video and ZIP files can be sent in a chat (**9 MB max per file**).
+Files live in Cloudinary, all inside a single folder named **Achat** (nothing is created anywhere else); MongoDB only stores the URL, name, size and type of each one.
+
+1. Create a free account at <https://cloudinary.com> → **Dashboard → API Keys**.
+2. Put the three values in the backend environment (`.env` locally, Environment on Render):
+   `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (or the single `CLOUDINARY_URL`).
+3. Cloudinary → **Settings → Security**: if PDFs or ZIPs open with a "401 / blocked" error, tick **PDF and ZIP files delivery** (new accounts have it off).
+
+**Limits.** 9 MB per file is deliberately under Cloudinary's free-plan cap of 10 MB per image or document, so it works on a free
+account. Photos are also shrunk in the browser (max 2048 px, JPEG) before uploading: a 12 MB phone photo is sent as ~0.5 MB.
+You can change the limit with `MAX_UPLOAD_MB` (keep it at or under your Cloudinary plan's limit).
+
+**Folder.** Every file is stored as `Achat/<userId>_<unique id>[-<file name>]`. New Cloudinary accounts use *dynamic folder mode*,
+where the path in a public ID doesn't place the file in a Media Library folder, so the upload also sends `asset_folder=Achat`
+(it is part of the signed request, so it can't be changed by the client). In the Media Library you will see one folder, **Achat**.
+If an old *fixed folder mode* account ever rejects `asset_folder`, set `CLOUDINARY_SEND_ASSET_FOLDER=false`: there the path already decides the folder.
+
+**How it stays fast and safe**
+- The browser uploads *directly* to Cloudinary using a short-lived signed ticket from `POST /api/chat/upload-signature`
+  (type + size + "you are connected with this person" are checked first). Nothing passes through the backend.
+- When the message is sent, the backend asks Cloudinary for the file's **real** size and type, rejects (and deletes) anything
+  over the limit, and only accepts files that are directly inside the Achat folder and start with the sender's own id, so a forged request can't attach someone else's file.
+- Only an allow-list of file types is accepted (no `.exe`, `.html`, `.svg`, scripts).
+- Images are displayed through Cloudinary's `f_auto,q_auto` transformation (small WebP/AVIF thumbnails); the original stays untouched.
+- *Delete for everyone* also deletes the file from Cloudinary. Files that were uploaded but never sent stay in
+  the **Achat** folder (file names start with the sender's id) — clean them up from the Cloudinary console now and then.
+- Message text is encrypted in MongoDB, but file URLs are not: anyone who has a link can open that file (the links are long and random).
 
 ## Emails with EmailJS
 
@@ -226,7 +260,8 @@ The backend suite (auth, connections, blocking, avatars, messaging, replies, rea
 | POST | `/users/accept/:id` · `/users/reject/:id` | answer a request |
 | DELETE | `/users/connection/:id` | disconnect (history is kept) |
 | POST / DELETE | `/users/block/:id` | block / unblock |
-| POST | `/chat/send` | send, optionally with `replyToId` |
+| POST | `/chat/upload-signature` | signed ticket to upload one file directly to Cloudinary (`receiverId`, `fileName`, `size`) |
+| POST | `/chat/send` | send `content` and / or an `attachment`, optionally with `replyToId` |
 | GET | `/chat/:userId?limit=&before=` | paginated history |
 | GET | `/chat/:userId/search?q=` | search inside a chat |
 | PUT | `/chat/read/:userId` | mark as read |

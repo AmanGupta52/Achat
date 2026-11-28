@@ -7,13 +7,20 @@ import Message from "./Message";
 import MessageMenu from "./MessageMenu";
 import DeleteMessageDialog from "./DeleteMessageDialog";
 import UserInfo from "./UserInfo";
+import AttachmentDraftStrip, { type Draft } from "./AttachmentDraft";
+import ImageLightbox from "./ImageLightbox";
 import { dayLabel, formatLastSeen } from "../utils/time";
 import { isPageVisible, subscribeVisibility } from "../utils/appState";
-import type { ChatMessage, ListUser, Reaction, ReplyPreview, SearchHit } from "../types";
+import { uploadToCloudinary } from "../utils/upload";
+import {
+  ACCEPT, MAX_FILE_BYTES, MAX_FILE_MB, formatBytes, isImageName, isSupportedName, localAttachment, messagePreview, prepareImage,
+} from "../utils/files";
+import type { Attachment, ChatMessage, ListUser, Reaction, ReplyPreview, SearchHit, UploadedAsset } from "../types";
 
 const MAX_LENGTH = 4000;
 const PAGE_SIZE = 50;
 const EDIT_WINDOW_FALLBACK_MS = 15 * 60 * 1000;
+const MAX_IMAGE_INPUT_BYTES = 40 * 1024 * 1024; // photos are shrunk before upload, so they may start bigger
 
 const isTemp = (m: ChatMessage) => m._id.startsWith("tmp-");
 
@@ -32,13 +39,13 @@ const mergeMessages = (prev: ChatMessage[], incoming: ChatMessage[]): ChatMessag
 /** Apply a deletion to a message list (idempotent, so socket + HTTP results can both call it). */
 const applyDeletion = (list: ChatMessage[], messageId: string, scope: "me" | "everyone"): ChatMessage[] =>
   scope === "everyone"
-    ? list.map((m) => (m._id === messageId ? { ...m, deleted: true, content: "", replyTo: null, reactions: [] } : m))
+    ? list.map((m) => (m._id === messageId ? { ...m, deleted: true, content: "", attachment: null, replyTo: null, reactions: [] } : m))
     : list.filter((m) => m._id !== messageId);
 
 const previewOf = (m: ChatMessage): ReplyPreview => ({
   _id: m._id,
   sender: m.sender,
-  content: m.content.slice(0, 120),
+  content: messagePreview(m).slice(0, 120),
   deleted: m.deleted,
 });
 
@@ -83,6 +90,11 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
   const [deleteError, setDeleteError] = useState("");
   const [highlightId, setHighlightId] = useState<string | null>(null);
 
+  // photos & files
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [lightbox, setLightbox] = useState<Attachment | null>(null);
+  const [dragging, setDragging] = useState(false);
+
   // in-chat search
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -106,6 +118,9 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
   const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const searchRequest = useRef(0);
   const iAmTyping = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadAbort = useRef<AbortController | null>(null);
+  const blobUrls = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -334,6 +349,16 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
     };
   }, [peerId, myId, loadLatest, markRead, onBack]);
 
+  // leaving the chat: cancel a running upload and free the local previews
+  useEffect(() => {
+    const urls = blobUrls.current;
+    return () => {
+      uploadAbort.current?.abort();
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls.clear();
+    };
+  }, []);
+
   // stop "typing…" / pending timers when leaving the chat
   useEffect(() => {
     return () => {
@@ -379,7 +404,14 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
   };
 
   // ───────── sending / replying / editing ─────────
-  const postMessage = async (text: string, tempId: string, isRetry: boolean, replyTo: ReplyPreview | null) => {
+  const postMessage = async (
+    text: string,
+    tempId: string,
+    isRetry: boolean,
+    replyTo: ReplyPreview | null,
+    upload?: UploadedAsset,
+    local?: Attachment | null
+  ) => {
     if (isRetry) {
       setMessages((prev) => prev.map((m) => (m._id === tempId ? { ...m, pending: true, failed: false } : m)));
     } else {
@@ -390,6 +422,8 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
           sender: myId,
           receiver: peerId,
           content: text,
+          attachment: local ?? null,
+          upload,
           deleted: false,
           edited: false,
           editableUntil: new Date(Date.now() + EDIT_WINDOW_FALLBACK_MS).toISOString(),
@@ -408,6 +442,7 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
         receiverId: peerId,
         content: text,
         replyToId: replyTo?._id,
+        ...(upload ? { attachment: upload } : {}),
       });
 
       // the socket echo may already have added the saved message → never show it twice
@@ -445,22 +480,99 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
 
   const handleSend = () => {
     const text = input.trim();
-    if (!text) return;
 
     if (editing) {
-      submitEdit(text);
+      if (text) submitEdit(text);
       return;
     }
 
+    // a file must be fully uploaded first (it starts uploading the moment it is picked)
+    const asset = draft?.status === "ready" ? draft.asset : undefined;
+    if (draft && !asset) return;
+    if (!text && !asset) return;
+
     const reply = replyingTo ? previewOf(replyingTo) : null;
+    const local = draft && asset ? { ...localAttachment(draft.file, draft.previewUrl), name: asset.name, bytes: draft.size } : null;
+
+    setDraft(null); // the preview URL stays alive: the bubble shows it until the server answers
     setInput("");
     setReplyingTo(null);
     setComposerError("");
     clearTimeout(typingStopTimer.current);
     emitTyping(false);
 
-    postMessage(text, `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, false, reply);
+    postMessage(text, `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, false, reply, asset, local);
   };
+
+  // ───────── photos & files ─────────
+  const startUpload = async (file: File, id: string) => {
+    const controller = new AbortController();
+    uploadAbort.current = controller;
+    const patch = (p: Partial<Draft>) => setDraft((d) => (d && d.id === id ? { ...d, ...p } : d));
+
+    try {
+      // photos are shrunk first (big phone photos → a few hundred KB), which makes the upload fast
+      const ready = isImageName(file.name) ? await prepareImage(file) : file;
+      if (controller.signal.aborted) return;
+
+      if (ready.size > MAX_FILE_BYTES) {
+        patch({ status: "error", error: `That file is ${formatBytes(ready.size)}. The limit is ${MAX_FILE_MB} MB.` });
+        return;
+      }
+
+      patch({ status: "uploading", size: ready.size, progress: 0 });
+      const asset = await uploadToCloudinary(ready, peerId, (progress) => patch({ progress }), controller.signal);
+      patch({ status: "ready", progress: 100, asset });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      patch({ status: "error", error: err instanceof Error ? err.message : "Upload failed. Please try again." });
+    }
+  };
+
+  const discardDraft = () => {
+    uploadAbort.current?.abort();
+    if (draft?.previewUrl) {
+      URL.revokeObjectURL(draft.previewUrl);
+      blobUrls.current.delete(draft.previewUrl);
+    }
+    setDraft(null);
+  };
+
+  const pickFile = (file: File | null | undefined) => {
+    if (!file) return;
+    if (editing) return setComposerError("Finish or cancel editing first.");
+    if (!isSupportedName(file.name)) {
+      return setComposerError("This file type isn't supported. Send images, PDF, Office documents, text, audio, video or ZIP files.");
+    }
+    if (file.size === 0) return setComposerError("That file is empty.");
+
+    const image = isImageName(file.name);
+    if (image ? file.size > MAX_IMAGE_INPUT_BYTES : file.size > MAX_FILE_BYTES) {
+      return setComposerError(`That file is ${formatBytes(file.size)}. The limit is ${MAX_FILE_MB} MB.`);
+    }
+
+    setComposerError("");
+    discardDraft();
+
+    const canPreview = image && !/\.(heic|heif)$/i.test(file.name);
+    const previewUrl = canPreview ? URL.createObjectURL(file) : null;
+    if (previewUrl) blobUrls.current.add(previewUrl);
+
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setDraft({ id, file, previewUrl, status: "preparing", progress: 0, size: file.size });
+    void startUpload(file, id);
+    inputRef.current?.focus();
+  };
+
+  const retryUpload = () => {
+    if (!draft) return;
+    setDraft({ ...draft, status: "preparing", progress: 0, error: undefined });
+    void startUpload(draft.file, draft.id);
+  };
+
+  const closeLightbox = useCallback(() => setLightbox(null), []);
+
+  const canSend = editing ? !!input.trim() : draft ? draft.status === "ready" : !!input.trim();
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // desktop: Enter sends, Shift+Enter = new line. Phones/tablets: Enter = new line, the ➤ button sends.
@@ -494,7 +606,8 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
   // ───────── message menu ─────────
   const openMenu = (message: ChatMessage, anchor: DOMRect) => {
     const usable = !message.deleted && !message.failed && !message.pending;
-    const canEdit = usable && message.sender === myId && Date.now() < new Date(message.editableUntil).getTime();
+    const canEdit =
+      usable && message.sender === myId && message.content.length > 0 && Date.now() < new Date(message.editableUntil).getTime();
     setMenu({ message, anchor, canEdit });
   };
 
@@ -599,7 +712,29 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
   const replyAuthor = replyingTo ? (replyingTo.sender === myId ? "You" : peer.username) : "";
 
   return (
-    <div className="relative overflow-hidden flex flex-col h-full w-full bg-chat-bg">
+    <div
+      className="relative overflow-hidden flex flex-col h-full w-full bg-chat-bg"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        pickFile(e.dataTransfer.files[0]);
+      }}
+    >
+      {dragging && (
+        <div className="absolute inset-0 z-20 bg-brand/15 border-4 border-dashed border-brand flex items-center justify-center pointer-events-none">
+          <p className="bg-panel text-ink font-semibold px-5 py-3 rounded-2xl shadow-lg">Drop to send</p>
+        </div>
+      )}
       {/* HEADER */}
       <div className="h-16 bg-panel flex items-center px-3 gap-2 border-b border-line shadow-sm flex-shrink-0 z-10">
         <button
@@ -734,7 +869,8 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
                     peerName={peer.username}
                     highlighted={highlightId === m._id}
                     onMenu={openMenu}
-                    onRetry={(failed) => postMessage(failed.content, failed._id, true, failed.replyTo)}
+                    onRetry={(failed) => postMessage(failed.content, failed._id, true, failed.replyTo, failed.upload)}
+                    onOpenImage={setLightbox}
                     onReplyClick={scrollToMessage}
                     onReact={react}
                   />
@@ -755,7 +891,11 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
                 {editing ? "Editing message" : `Replying to ${replyAuthor}`}
               </div>
               <div className="text-xs text-ink-2 truncate">
-                {(editing ?? replyingTo)!.deleted ? "🚫 This message was deleted" : (editing ?? replyingTo)!.content}
+                {(editing ?? replyingTo)!.deleted
+                  ? "🚫 This message was deleted"
+                  : editing
+                    ? editing.content
+                    : messagePreview(replyingTo!)}
               </div>
             </div>
             <button
@@ -770,6 +910,8 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
           </div>
         )}
 
+        {draft && <AttachmentDraftStrip draft={draft} onRemove={discardDraft} onRetry={retryUpload} />}
+
         {composerError && (
           <p role="alert" className="px-5 pt-2 text-sm text-red-700 dark:text-red-300">
             {composerError}
@@ -777,21 +919,51 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
         )}
 
         <div className="px-3 py-3 md:px-4">
-          <div className="flex items-end gap-2 bg-panel rounded-3xl pl-4 pr-1.5 py-1.5 shadow-sm border border-line focus-within:border-brand transition-colors">
+          <div className="flex items-end gap-1 bg-panel rounded-3xl pl-1.5 pr-1.5 py-1.5 shadow-sm border border-line focus-within:border-brand transition-colors">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!!editing}
+              aria-label="Attach a photo or file"
+              title={`Photo or file (up to ${MAX_FILE_MB} MB)`}
+              className="w-10 h-10 rounded-full flex items-center justify-center text-ink-2 hover:bg-wash hover:text-ink transition-colors flex-shrink-0 disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M21.4 11.1l-9.2 9.2a5.5 5.5 0 01-7.8-7.8l9.2-9.2a3.7 3.7 0 115.2 5.2l-9.2 9.2a1.8 1.8 0 01-2.6-2.6l8.5-8.5" />
+              </svg>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={ACCEPT}
+              className="hidden"
+              tabIndex={-1}
+              onChange={(e) => {
+                pickFile(e.target.files?.[0]);
+                e.target.value = ""; // allows picking the same file again
+              }}
+            />
             <textarea
               ref={inputRef}
               value={input}
               onChange={handleInputChange}
               onKeyDown={handleKeyDown}
+              onPaste={(e) => {
+                const file = e.clipboardData.files[0]; // a screenshot / copied image
+                if (file) {
+                  e.preventDefault();
+                  pickFile(file);
+                }
+              }}
               rows={1}
               maxLength={MAX_LENGTH}
-              placeholder={editing ? "Edit your message" : "Type a message"}
+              placeholder={editing ? "Edit your message" : draft ? "Add a caption…" : "Type a message"}
               aria-label="Message"
               className="flex-1 resize-none outline-none bg-transparent text-ink text-base sm:text-[15px] leading-6 py-2 placeholder-ink-3 min-w-0 max-h-[132px]"
             />
             <button
               onClick={handleSend}
-              disabled={!input.trim()}
+              disabled={!canSend}
               className="w-10 h-10 rounded-full bg-brand hover:bg-brand-hover disabled:bg-ink-3/40 flex items-center justify-center transition-colors flex-shrink-0"
               aria-label={editing ? "Save edit" : "Send message"}
             >
@@ -815,7 +987,7 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
           myReaction={menu.message.reactions.find((r) => r.userId === myId)?.emoji ?? null}
           canReply={!menu.message.deleted && !menu.message.failed && !menu.message.pending}
           canReact={!menu.message.deleted && !menu.message.failed && !menu.message.pending}
-          canCopy={!menu.message.deleted}
+          canCopy={!menu.message.deleted && menu.message.content.length > 0}
           canEdit={menu.canEdit}
           onClose={closeMenu}
           onReact={(emoji) => {
@@ -831,6 +1003,8 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
           onDelete={() => openDelete(menu.message)}
         />
       )}
+
+      {lightbox && <ImageLightbox attachment={lightbox} onClose={closeLightbox} />}
 
       {showInfo && <UserInfo user={peer} onClose={() => setShowInfo(false)} onGone={onBack} />}
 

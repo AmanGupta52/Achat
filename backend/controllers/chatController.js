@@ -3,6 +3,9 @@ const Message = require("../models/Message");
 const User = require("../models/User");
 const { encrypt, decrypt } = require("../utils/crypto");
 const { emitToUser, isUserOnline } = require("../socket/socket");
+const { resolveAttachment } = require("./uploadController");
+const { previewText, toClientAttachment } = require("../utils/attachments");
+const { destroyAsset } = require("../utils/cloudinary");
 
 const MAX_LENGTH = 4000;
 const PAGE_SIZE = 50;
@@ -30,7 +33,7 @@ const toReplyPreview = (ref, viewerId) => {
         _id: String(ref._id),
         sender: String(ref.sender),
         deleted: !!hidden,
-        content: hidden ? "" : decrypt(ref.content).slice(0, 120),
+        content: hidden ? "" : previewText(ref).slice(0, 120),
     };
 };
 
@@ -39,7 +42,7 @@ const loadReplyMap = async (messages, viewerId) => {
     const ids = [...new Set(messages.map((m) => m.replyTo && String(m.replyTo)).filter(Boolean))];
     if (!ids.length) return new Map();
 
-    const refs = await Message.find({ _id: { $in: ids } }).select("sender content deletedForEveryone deletedFor");
+    const refs = await Message.find({ _id: { $in: ids } }).select("sender content attachment deletedForEveryone deletedFor");
     return new Map(refs.map((r) => [String(r._id), toReplyPreview(r, viewerId)]));
 };
 
@@ -51,6 +54,7 @@ const toClientMessage = (msg, reply = null) => {
         receiver: String(msg.receiver),
         // never leak the text of a message that was deleted for everyone
         content: deleted ? "" : decrypt(msg.content),
+        attachment: deleted ? null : toClientAttachment(msg.attachment),
         deleted,
         edited: !!msg.editedAt,
         editableUntil: new Date(new Date(msg.createdAt).getTime() + EDIT_WINDOW_MS),
@@ -66,7 +70,7 @@ const toClientMessage = (msg, reply = null) => {
 const serialize = async (msg, viewerId = null) => {
     let reply = null;
     if (msg.replyTo) {
-        const ref = await Message.findById(msg.replyTo).select("sender content deletedForEveryone deletedFor");
+        const ref = await Message.findById(msg.replyTo).select("sender content attachment deletedForEveryone deletedFor");
         reply = toReplyPreview(ref, viewerId);
     }
     return toClientMessage(msg, reply);
@@ -95,8 +99,10 @@ exports.sendMessage = async (req, res) => {
         const sender = req.user._id;
         const { receiverId, replyToId } = req.body;
         const content = typeof req.body.content === "string" ? req.body.content.trim() : "";
+        const hasAttachment = !!req.body.attachment;
 
-        if (!receiverId || !mongoose.isValidObjectId(receiverId) || !content) {
+        // text, an attachment, or both (a photo with a caption)
+        if (!receiverId || !mongoose.isValidObjectId(receiverId) || (!content && !hasAttachment)) {
             return res.status(400).json({ message: "Receiver and message are required" });
         }
 
@@ -125,10 +131,24 @@ exports.sendMessage = async (req, res) => {
             replyTo = ref._id;
         }
 
-        const encrypted = encrypt(content);
-        if (!encrypted) return res.status(500).json({ message: "Failed to encrypt message" });
+        // the file was uploaded straight to Cloudinary; ask Cloudinary what it really is before trusting it
+        let attachment = null;
+        if (hasAttachment) {
+            const resolved = await resolveAttachment(req.body.attachment, sender);
+            if (resolved.error) return res.status(resolved.error.status).json({ message: resolved.error.message });
+            attachment = resolved.attachment;
+        }
 
-        const message = await Message.create({ sender, receiver: receiverId, content: encrypted, replyTo });
+        const encrypted = content ? encrypt(content) : null;
+        if (content && !encrypted) return res.status(500).json({ message: "Failed to encrypt message" });
+
+        const message = await Message.create({
+            sender,
+            receiver: receiverId,
+            ...(encrypted && { content: encrypted }),
+            ...(attachment && { attachment }),
+            replyTo,
+        });
 
         // Delivered = receiver has at least one live socket right now
         if (await isUserOnline(receiverId)) {
@@ -248,12 +268,13 @@ exports.searchMessages = async (req, res) => {
         })
             .sort({ _id: -1 })
             .limit(SEARCH_SCAN_LIMIT)
-            .select("sender content createdAt")
+            .select("sender content attachment.name createdAt")
             .lean();
 
         const results = [];
         for (const m of candidates) {
-            const text = decrypt(m.content);
+            // search the text and the file name of attachments
+            const text = [decrypt(m.content), m.attachment?.name].filter(Boolean).join(" ");
             const idx = text.toLowerCase().indexOf(q);
             if (idx === -1) continue;
 
@@ -447,8 +468,12 @@ exports.deleteMessage = async (req, res) => {
                             content: encrypt("This message was deleted"),
                             reactions: [],
                         },
+                        $unset: { attachment: 1 },
                     }
                 );
+
+                // also remove the file from Cloudinary (best effort, never blocks the response)
+                if (message.attachment?.publicId) destroyAsset(message.attachment.publicId, message.attachment.resourceType);
             }
 
             const payload = { messageId: String(message._id), scope: "everyone", by: String(userId) };

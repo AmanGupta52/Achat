@@ -15,6 +15,7 @@ import {
 import { usePersonActions } from "../hooks/usePersonActions";
 import { EmptyState, PersonActions, SectionLabel, Skeleton, rowBase, rowClickable } from "./people";
 import type { ChatMessage, ListUser, Relation } from "../types";
+import { messagePreview } from "../utils/files";
 
 
 
@@ -145,7 +146,7 @@ const ChatList = ({ activeUserId, onSelectUser, onUnreadChange }: Props) => {
     showMessageNotification({
       userId: message.sender, // one notification per person, newer messages replace older ones
       title: sender?.username ?? "New message",
-      body: message.content.slice(0, 100) || "New message",
+      body: messagePreview(message).slice(0, 100) || "New message",
       iconUrl: (sender && avatarUrl(sender)) || undefined,
     });
 
@@ -178,7 +179,7 @@ const ChatList = ({ activeUserId, onSelectUser, onUnreadChange }: Props) => {
       // "open" only counts if the tab is actually visible, otherwise it is still unread
       const isOpen = activeRef.current === m.sender && isPageVisible();
       bumpConversation(m.sender, (u) => ({
-        lastMessage: m.content.slice(0, 120),
+        lastMessage: messagePreview(m).slice(0, 120),
         lastMessageAt: m.createdAt,
         lastMessageFromMe: false,
         unreadCount: isOpen ? 0 : (u.unreadCount || 0) + 1,
@@ -188,7 +189,7 @@ const ChatList = ({ activeUserId, onSelectUser, onUnreadChange }: Props) => {
 
     const onSent = (m: ChatMessage) =>
       bumpConversation(m.receiver, () => ({
-        lastMessage: m.content.slice(0, 120),
+        lastMessage: messagePreview(m).slice(0, 120),
         lastMessageAt: m.createdAt,
         lastMessageFromMe: true,
       }));

@@ -3,7 +3,7 @@
  */
 const redis = require("./redis");
 
-const rateLimit = ({ windowMs = 15 * 60 * 1000, max = 60 } = {}) => {
+const rateLimit = ({ windowMs = 15 * 60 * 1000, max = 60, name = "", key = (req) => req.ip } = {}) => {
     const hits = new Map();
 
     setInterval(() => {
@@ -21,10 +21,10 @@ const rateLimit = ({ windowMs = 15 * 60 * 1000, max = 60 } = {}) => {
             // ---- shared (Redis) ----
             const client = await redis.getClient();
             if (client) {
-                const key = `rl:${req.ip}`;
-                const count = await client.incr(key);
-                if (count === 1) await client.pExpire(key, windowMs);
-                if (count > max) return tooMany(res, Math.ceil((await client.pTTL(key)) / 1000));
+                const redisKey = name ? `rl:${name}:${key(req)}` : `rl:${key(req)}`;
+                const count = await client.incr(redisKey);
+                if (count === 1) await client.pExpire(redisKey, windowMs);
+                if (count > max) return tooMany(res, Math.ceil((await client.pTTL(redisKey)) / 1000));
                 return next();
             }
         } catch (err) {
@@ -33,10 +33,11 @@ const rateLimit = ({ windowMs = 15 * 60 * 1000, max = 60 } = {}) => {
 
         // ---- in-memory ----
         const now = Date.now();
-        let entry = hits.get(req.ip);
+        const id = String(key(req));
+        let entry = hits.get(id);
         if (!entry || entry.resetAt <= now) {
             entry = { count: 0, resetAt: now + windowMs };
-            hits.set(req.ip, entry);
+            hits.set(id, entry);
         }
         entry.count += 1;
 

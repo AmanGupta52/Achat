@@ -22,3 +22,17 @@ Two regression tests were added to `backend/test/google-app.test.js`.
 * **Composer** is now a growing multi-line text box (Enter sends on desktop, Shift+Enter = new line; on phones Enter = new line and the ➤ button sends).
 * **Phones:** safe-area padding for notch / gesture bar (header, composer, floating button), 44 px touch targets, `viewport-fit=cover`.
 * Visible keyboard focus ring, reduced-motion support, larger bubbles on small screens, clearer buttons and dialogs.
+
+---
+
+# Photos, files and documents (Cloudinary)
+
+**New:** send images, PDFs, Word / Excel / PowerPoint, text, audio, video and ZIP files (max 9 MB). Stored in Cloudinary, URL kept in MongoDB.
+
+* **Fast:** the browser uploads straight to Cloudinary (not through the server) and starts uploading the moment a file is picked, so *Send* is instant. Photos are compressed on the device first (≤ 2048 px JPEG), and displayed through Cloudinary's auto-format thumbnails.
+* **UI:** 📎 button, paste a screenshot, drag & drop, upload strip with progress / retry / remove, photo bubbles with full-screen viewer + download, document cards with type badges, audio and video players, "📷 Photo" / "📎 name" in the chat list, quotes and notifications, file names are searchable.
+* **Secure:** signed per-user upload tickets; the server verifies the real size and type with Cloudinary before saving, enforces the 9 MB limit server-side (and deletes oversize uploads), allow-list of file types, owner check on the file name, rate limit per user; *delete for everyone* also removes the file from Cloudinary.
+* **No new dependencies** (uses `fetch` + `crypto`), so nothing extra to install.
+* New files: `backend/utils/cloudinary.js`, `backend/utils/attachments.js`, `backend/controllers/uploadController.js`, `backend/test/attachments.test.js`, `frontend/src/utils/{files,upload}.ts`, `frontend/src/components/{AttachmentView,AttachmentDraft,ImageLightbox}.tsx`. Setup: README → "Photos and files (Cloudinary)".
+* **One folder:** everything is stored in a single Cloudinary folder, **Achat** (`Achat/<userId>_<id>…`), shown in the Media Library via `asset_folder` (needed for Cloudinary's dynamic folder mode). Configurable with `CLOUDINARY_FOLDER`.
+* **Limit: 9 MB** per file (`MAX_UPLOAD_MB`), safely under Cloudinary's free-plan cap of 10 MB, so it works on a free account. Photos are compressed first, so a large phone photo still fits.

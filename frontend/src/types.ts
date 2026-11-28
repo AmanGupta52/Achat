@@ -62,11 +62,31 @@ export interface ReplyPreview {
   deleted: boolean;
 }
 
+/** A photo / file attached to a message (stored in Cloudinary, URL kept in MongoDB). */
+export interface Attachment {
+  url: string;
+  kind: "image" | "file";
+  name: string;
+  mimeType: string;
+  bytes: number;
+  width: number | null;
+  height: number | null;
+}
+
+/** A file that is already uploaded to Cloudinary and only waits to be attached to a message. */
+export interface UploadedAsset {
+  publicId: string;
+  resourceType: "image" | "raw";
+  name: string;
+  mimeType: string;
+}
+
 export interface ChatMessage {
   _id: string;
   sender: string;
   receiver: string;
   content: string;
+  attachment?: Attachment | null;
   deleted: boolean;
   edited: boolean;
   editableUntil: string;
@@ -78,6 +98,7 @@ export interface ChatMessage {
   // client-only state for messages that are still being sent
   pending?: boolean;
   failed?: boolean;
+  upload?: UploadedAsset; // kept so "tap to retry" can re-send the same uploaded file
 }
 
 export interface SessionPayload {

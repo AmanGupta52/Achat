@@ -1,6 +1,7 @@
 import Ticks from "./Ticks";
+import AttachmentView from "./AttachmentView";
 import { formatClock } from "../utils/time";
-import type { ChatMessage } from "../types";
+import type { Attachment, ChatMessage } from "../types";
 
 interface MessageProps {
   message: ChatMessage;
@@ -12,9 +13,10 @@ interface MessageProps {
   onRetry: (message: ChatMessage) => void;
   onReplyClick: (messageId: string) => void;
   onReact: (message: ChatMessage, emoji: string) => void;
+  onOpenImage: (attachment: Attachment) => void;
 }
 
-const Message = ({ message, own, myId, peerName, highlighted, onMenu, onRetry, onReplyClick, onReact }: MessageProps) => {
+const Message = ({ message, own, myId, peerName, highlighted, onMenu, onRetry, onReplyClick, onReact, onOpenImage }: MessageProps) => {
   const deleted = message.deleted;
   const bubbleBg = own ? "bg-bubble-out" : "bg-bubble-in";
 
@@ -79,11 +81,20 @@ const Message = ({ message, own, myId, peerName, highlighted, onMenu, onRetry, o
               <span className="inline-block w-14" />
             </p>
           ) : (
-            <p className="text-[15px] leading-relaxed break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {message.content}
-              {/* invisible spacer so the time never overlaps the last line */}
-              <span className={`inline-block ${message.edited ? "w-28" : own ? "w-20" : "w-14"}`} />
-            </p>
+            <>
+              {message.attachment && (
+                <AttachmentView attachment={message.attachment} pending={!!message.pending} onOpenImage={onOpenImage} />
+              )}
+              {message.content ? (
+                <p className={`${message.attachment ? "mt-1.5 " : ""}text-[15px] leading-relaxed break-words whitespace-pre-wrap [overflow-wrap:anywhere]`}>
+                  {message.content}
+                  {/* invisible spacer so the time never overlaps the last line */}
+                  <span className={`inline-block ${message.edited ? "w-28" : own ? "w-20" : "w-14"}`} />
+                </p>
+              ) : (
+                message.attachment && <div className="h-4" /> /* room for the time under a caption-less attachment */
+              )}
+            </>
           )}
 
           <div className="absolute bottom-1 right-2.5 flex items-center gap-1">
