@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Attachment } from "../types";
 import { fileBadge, formatBytes, mediaKind, thumbUrl } from "../utils/files";
 
@@ -17,6 +17,11 @@ const DownloadIcon = () => (
 /** The photo / file / audio / video inside a message bubble. */
 const AttachmentView = ({ attachment: a, pending, onOpenImage }: Props) => {
   const [broken, setBroken] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  // a photo that is already cached never fires onLoad again, so check it when it mounts
+  const imgRef = useCallback((el: HTMLImageElement | null) => {
+    if (el?.complete && el.naturalWidth > 0) setLoaded(true);
+  }, []);
 
   // ───────── photo ─────────
   if (a.kind === "image") {
@@ -34,16 +39,21 @@ const AttachmentView = ({ attachment: a, pending, onOpenImage }: Props) => {
         onClick={() => onOpenImage(a)}
         disabled={!a.url}
         aria-label={`Open photo ${a.name}`}
-        className="relative block w-[min(68vw,18rem)] overflow-hidden rounded-xl bg-wash"
+        className="relative block w-[min(68vw,18rem)] overflow-hidden rounded-xl bg-wash active:brightness-90 transition"
         style={ratio ? { aspectRatio: String(ratio) } : undefined}
       >
         <img
+          ref={imgRef}
           src={thumbUrl(a.url)}
           alt={a.name}
           loading="lazy"
           decoding="async"
+          draggable={false}
+          onLoad={() => setLoaded(true)}
           onError={() => setBroken(true)}
-          className={`w-full ${ratio ? "h-full" : "max-h-80"} object-cover ${pending ? "opacity-70" : ""}`}
+          className={`w-full ${ratio ? "h-full" : "max-h-80"} object-cover select-none transition-opacity duration-200 ${
+            pending ? "opacity-70" : loaded ? "opacity-100" : "opacity-0"
+          }`}
         />
         {pending && (
           <span className="absolute inset-0 flex items-center justify-center">

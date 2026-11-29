@@ -3,6 +3,7 @@ import Navbar from "../components/Navbar";
 import ChatList from "../components/ChatList";
 import ChatBox from "../components/ChatBox";
 import { App as CapacitorApp } from "@capacitor/app";
+import { closeTopOverlay } from "../utils/overlay";
 import { APP_NAME, IS_NATIVE } from "../config";
 import type { ListUser } from "../types";
 
@@ -37,6 +38,7 @@ const Chat = () => {
   useEffect(() => {
     if (!IS_NATIVE) return;
     const handle = CapacitorApp.addListener("backButton", () => {
+      if (closeTopOverlay()) return; // an open photo closes first
       if (selectedUser) setSelectedUser(null);
       else CapacitorApp.minimizeApp();
     });

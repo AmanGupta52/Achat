@@ -35,6 +35,7 @@ Each folder is an independent npm project with its own `package.json`. GitHub Ac
 - **Edit** a sent message (15 minute window, shows "edited")
 - **Delete for me** or **delete for everyone** (the stored text is erased)
 - **Photos, files and documents** (up to 9 MB each): pick, paste or drag them in; they upload straight to Cloudinary with a progress bar, photos are compressed first so sending is fast. See [Photos and files](#photos-and-files-cloudinary)
+- **Photo viewer** made for phones: pinch to zoom, drag to pan, double-tap to zoom, swipe down to close, Android Back closes the photo. See [Photo viewer](#photo-viewer)
 - **Search inside a chat**, with next / previous match and jump to old messages (also finds file names)
 - Paginated history (latest 50, older pages load as you scroll up)
 - Desktop notifications and an unread count in the tab title: `(3) Achat`
@@ -122,6 +123,25 @@ If an old *fixed folder mode* account ever rejects `asset_folder`, set `CLOUDINA
 - *Delete for everyone* also deletes the file from Cloudinary. Files that were uploaded but never sent stay in
   the **Achat** folder (file names start with the sender's id) — clean them up from the Cloudinary console now and then.
 - Message text is encrypted in MongoDB, but file URLs are not: anyone who has a link can open that file (the links are long and random).
+
+### Photo viewer
+
+Tap a photo in a chat to open it full screen (`frontend/src/components/ImageLightbox.tsx`). No extra library is used.
+
+| Gesture | What it does |
+|---|---|
+| Pinch | Zoom in / out (up to 5×) around your fingers |
+| Drag (while zoomed) | Move around the photo |
+| Double-tap | Zoom to 2.5× at that spot, double-tap again to zoom out |
+| Swipe up / down (not zoomed) | Close the viewer; the background fades while you drag |
+| Tap the photo | Hide / show the top bar (file name, size, download, close) |
+| Tap the black area, **Esc**, or the Android **Back** button | Close |
+| Mouse wheel (desktop) | Zoom |
+
+- **Loads fast:** the thumbnail already shown in the chat appears instantly, then the sharp version (max 2000 px, via Cloudinary) fades in. A spinner shows meanwhile, and "Photo unavailable" appears if it can't be loaded.
+- **Download:** on the website it is a normal download link; inside the Android app (where `<a download>` does not work in a WebView) it opens the file in the system browser. It is hidden while a photo is still uploading.
+- **Back button:** `utils/overlay.ts` keeps a small stack of open overlays. The Android Back handler in `pages/Chat.tsx` closes the photo first, and only then the chat or the app.
+- **Chat thumbnails** (`AttachmentView.tsx`) fade in as they load and give feedback when pressed.
 
 ## Emails with EmailJS
 
@@ -283,7 +303,7 @@ backend/                  Express + MongoDB + Socket.io API
 frontend/                 React + TypeScript web app
   src/components/         ChatList, ChatBox, Message, MessageMenu, UserInfo, Navbar, …
   src/context/            AuthContext: session, profile, socket lifecycle
-  src/utils/              notifications, foreground/background state, time, image resize
+  src/utils/              notifications, foreground/background state, time, image resize, overlay (Back button)
   src/api.ts · socket.ts  axios client (auto logout on 401) and authenticated socket
   src/types.ts            shapes of everything the API returns
 mobile/                   Android app (Capacitor)

@@ -12,7 +12,7 @@ achat/
 │       ├── pages/               Chat, FindPeople, Login, Register
 │       ├── hooks/               usePersonActions
 │       ├── context/             AuthContext
-│       ├── utils/               notify, appState, time, image
+│       ├── utils/               notify, appState, time, image, overlay
 │       └── api.ts  socket.ts  types.ts  config.ts  main.tsx  App.tsx
 │
 ├── mobile/                      Android app (Capacitor shell around frontend/dist)
