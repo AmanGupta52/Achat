@@ -13,7 +13,7 @@ import { dayLabel, formatLastSeen } from "../utils/time";
 import { isPageVisible, subscribeVisibility } from "../utils/appState";
 import { uploadToCloudinary } from "../utils/upload";
 import {
-  ACCEPT, MAX_FILE_BYTES, MAX_FILE_MB, formatBytes, isImageName, isSupportedName, localAttachment, messagePreview, prepareImage,
+  ACCEPT, MAX_FILE_BYTES, canSaveAttachment, copyPhoto, downloadAttachment, MAX_FILE_MB, formatBytes, isImageName, isSupportedName, localAttachment, messagePreview, prepareImage,
 } from "../utils/files";
 import type { Attachment, ChatMessage, ListUser, Reaction, ReplyPreview, SearchHit, UploadedAsset } from "../types";
 
@@ -93,6 +93,8 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
   // photos & files
   const [draft, setDraft] = useState<Draft | null>(null);
   const [lightbox, setLightbox] = useState<Attachment | null>(null);
+  const [notice, setNotice] = useState(""); // small "Copied" pop-up
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [dragging, setDragging] = useState(false);
 
   // in-chat search
@@ -613,6 +615,34 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
 
   const closeMenu = useCallback(() => setMenu(null), []);
 
+  const showNotice = (text: string) => {
+    setNotice(text);
+    clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(""), 2200);
+  };
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
+
+  const copyText = (text: string) => {
+    setMenu(null);
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => showNotice("Copied"))
+      .catch(() => showNotice("Couldn't copy"));
+  };
+
+  const copyPhotoOf = (a: Attachment) => {
+    setMenu(null);
+    copyPhoto(a)
+      .then((what) => showNotice(what === "image" ? "Photo copied" : "Photo link copied"))
+      .catch(() => showNotice("Couldn't copy the photo"));
+  };
+
+  const downloadOf = (a: Attachment) => {
+    setMenu(null);
+    showNotice("Downloading…");
+    downloadAttachment(a).catch(() => showNotice("Couldn't download the file"));
+  };
+
   const startReply = (message: ChatMessage) => {
     cancelComposerMode();
     setReplyingTo(message);
@@ -988,6 +1018,8 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
           canReply={!menu.message.deleted && !menu.message.failed && !menu.message.pending}
           canReact={!menu.message.deleted && !menu.message.failed && !menu.message.pending}
           canCopy={!menu.message.deleted && menu.message.content.length > 0}
+          canCopyPhoto={!menu.message.deleted && !menu.message.pending && menu.message.attachment?.kind === "image" && canSaveAttachment(menu.message.attachment)}
+          canDownload={!menu.message.deleted && !menu.message.pending && canSaveAttachment(menu.message.attachment)}
           canEdit={menu.canEdit}
           onClose={closeMenu}
           onReact={(emoji) => {
@@ -995,16 +1027,24 @@ const ChatBox = ({ selectedUser, onBack }: Props) => {
             setMenu(null);
           }}
           onReply={() => startReply(menu.message)}
-          onCopy={() => {
-            navigator.clipboard?.writeText(menu.message.content).catch(() => {});
-            setMenu(null);
-          }}
+          onCopy={() => copyText(menu.message.content)}
+          onCopyPhoto={() => menu.message.attachment && copyPhotoOf(menu.message.attachment)}
+          onDownload={() => menu.message.attachment && downloadOf(menu.message.attachment)}
           onEdit={() => startEdit(menu.message)}
           onDelete={() => openDelete(menu.message)}
         />
       )}
 
       {lightbox && <ImageLightbox attachment={lightbox} onClose={closeLightbox} />}
+
+      {notice && (
+        <div
+          role="status"
+          className="fixed left-1/2 -translate-x-1/2 bottom-24 z-[70] px-4 py-2 rounded-full bg-ink text-panel text-sm font-medium shadow-lg pointer-events-none"
+        >
+          {notice}
+        </div>
+      )}
 
       {showInfo && <UserInfo user={peer} onClose={() => setShowInfo(false)} onGone={onBack} />}
 

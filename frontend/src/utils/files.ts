@@ -1,4 +1,6 @@
+import { Browser } from "@capacitor/browser";
 import type { Attachment, ChatMessage } from "../types";
+import { IS_NATIVE } from "../config";
 
 /** Keep in sync with backend MAX_UPLOAD_MB (the server enforces it too). */
 export const MAX_FILE_MB = 9;
@@ -100,6 +102,87 @@ export const prepareImage = async (file: File): Promise<File> => {
   } finally {
     bitmap.close();
   }
+};
+
+// ───────── save / copy an attachment (message menu) ─────────
+/** Local previews (still uploading) have nothing on the server to save yet. */
+export const canSaveAttachment = (a?: Attachment | null): a is Attachment => !!a && !!a.url && !a.url.startsWith("blob:");
+
+const clickLink = (href: string, name: string, newTab = false) => {
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = name || "download";
+  if (newTab) {
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+};
+
+/**
+ * Save the ORIGINAL photo / file.
+ *  - Android app: <a download> is ignored by a WebView, so the system browser downloads it.
+ *  - Website: fetch → blob → save (works across origins, keeps the real file name); if the host
+ *    blocks that (CORS / offline) the plain download link is used instead.
+ */
+export const downloadAttachment = async (a: Attachment): Promise<void> => {
+  if (IS_NATIVE) {
+    await Browser.open({ url: downloadUrl(a.url) });
+    return;
+  }
+  try {
+    const res = await fetch(a.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const objectUrl = URL.createObjectURL(await res.blob());
+    clickLink(objectUrl, a.name);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  } catch {
+    clickLink(downloadUrl(a.url), a.name, true);
+  }
+};
+
+/** Browsers only accept PNG on the clipboard, so re-encode whatever Cloudinary sent (WebP / AVIF / JPEG). */
+const toPng = async (blob: Blob): Promise<Blob> => {
+  if (blob.type === "image/png") return blob;
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("no canvas");
+    ctx.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode failed"))), "image/png"));
+  } finally {
+    bitmap.close();
+  }
+};
+
+/**
+ * Put the photo itself on the clipboard (paste it into any app).
+ * Where the device can't copy images, the photo's link is copied instead.
+ * Resolves to what was really copied so the UI can say so; throws if nothing could be copied.
+ */
+export const copyPhoto = async (a: Attachment): Promise<"image" | "link"> => {
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+    try {
+      // the promise is handed over right away so the browser still counts this as part of the tap
+      const png = fetch(viewUrl(a.url))
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.blob();
+        })
+        .then(toPng);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      return "image";
+    } catch {
+      /* fall back to the link below */
+    }
+  }
+  await navigator.clipboard.writeText(a.url);
+  return "link";
 };
 
 /** Local, instant preview of a file that is still uploading (shown in the bubble until the server answers). */

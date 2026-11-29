@@ -50,3 +50,4 @@ Only the way photos are *viewed* changed; uploading, storage and the backend are
 * **Layout:** the photo uses the whole screen; the file name / size / buttons sit in an overlay bar that can be hidden.
 * **Chat thumbnails** (`AttachmentView.tsx`) fade in once loaded (cached photos show immediately) and respond to a press.
 * Changed: `frontend/src/components/ImageLightbox.tsx`, `AttachmentView.tsx`, `pages/Chat.tsx`, `index.css`. New: `frontend/src/utils/overlay.ts`. Docs: `README.md` (Photo viewer), `frontend/README.md`, `Structure.txt`.
+* **Message menu:** new **Copy photo** and **Download** items for photos / files (`MessageMenu.tsx`, `ChatBox.tsx`, helpers `copyPhoto` / `downloadAttachment` in `utils/files.ts`), plus a small "Copied" / "Downloading…" confirmation. Text-only messages are unchanged (*Copy* now also confirms and reports a failure instead of failing silently).

@@ -33,6 +33,7 @@ Each folder is an independent npm project with its own `package.json`. GitHub Ac
 - **Reply** to a message (tap the quote to jump to the original)
 - **Emoji reactions** (one per person, tap yours to remove it)
 - **Edit** a sent message (15 minute window, shows "edited")
+- **Copy** a message's text, **Copy photo** (puts the picture on the clipboard) and **Download** any photo or file from the message menu
 - **Delete for me** or **delete for everyone** (the stored text is erased)
 - **Photos, files and documents** (up to 9 MB each): pick, paste or drag them in; they upload straight to Cloudinary with a progress bar, photos are compressed first so sending is fast. See [Photos and files](#photos-and-files-cloudinary)
 - **Photo viewer** made for phones: pinch to zoom, drag to pan, double-tap to zoom, swipe down to close, Android Back closes the photo. See [Photo viewer](#photo-viewer)
@@ -142,6 +143,7 @@ Tap a photo in a chat to open it full screen (`frontend/src/components/ImageLigh
 - **Download:** on the website it is a normal download link; inside the Android app (where `<a download>` does not work in a WebView) it opens the file in the system browser. It is hidden while a photo is still uploading.
 - **Back button:** `utils/overlay.ts` keeps a small stack of open overlays. The Android Back handler in `pages/Chat.tsx` closes the photo first, and only then the chat or the app.
 - **Chat thumbnails** (`AttachmentView.tsx`) fade in as they load and give feedback when pressed.
+- **Message menu (⌄):** photo and file messages also get **Copy photo** and **Download** (messages with a caption show *Copy text* and *Copy photo*). *Copy photo* puts the picture on the clipboard as a PNG so you can paste it into another app; on a device that can't copy images it copies the photo's link instead and says so ("Photo link copied"). *Download* saves the original file: in the website it keeps the real file name, in the Android app it opens the system browser, which downloads it. A small "Copied" / "Downloading…" message confirms each action (`utils/files.ts`: `copyPhoto`, `downloadAttachment`).
 
 ## Emails with EmailJS
 

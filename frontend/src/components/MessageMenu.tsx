@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { REACTION_EMOJIS } from "../types";
 
 const MENU_WIDTH = 224;
-const MENU_HEIGHT = 250; // generous estimate, used only to decide whether to open upwards
+const MENU_HEIGHT = 360; // generous estimate, used only to decide whether to open upwards
 
 interface MessageMenuProps {
   anchor: DOMRect;
@@ -10,11 +10,15 @@ interface MessageMenuProps {
   canReply: boolean;
   canReact: boolean;
   canCopy: boolean;
+  canCopyPhoto: boolean;
+  canDownload: boolean;
   canEdit: boolean;
   onClose: () => void;
   onReact: (emoji: string) => void;
   onReply: () => void;
   onCopy: () => void;
+  onCopyPhoto: () => void;
+  onDownload: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }
@@ -37,10 +41,10 @@ const icon = (d: string) => (
   </svg>
 );
 
-/** Pop-up opened by the ⌄ button of a message: quick reactions + Reply / Copy / Edit / Delete. */
+/** Pop-up opened by the ⌄ button of a message: quick reactions + Reply / Copy / Copy photo / Download / Edit / Delete. */
 const MessageMenu = ({
-  anchor, myReaction, canReply, canReact, canCopy, canEdit,
-  onClose, onReact, onReply, onCopy, onEdit, onDelete,
+  anchor, myReaction, canReply, canReact, canCopy, canCopyPhoto, canDownload, canEdit,
+  onClose, onReact, onReply, onCopy, onCopyPhoto, onDownload, onEdit, onDelete,
 }: MessageMenuProps) => {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -96,7 +100,19 @@ const MessageMenu = ({
         {canCopy && (
           <Item onClick={onCopy}>
             {icon("M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z")}
-            Copy
+            {canCopyPhoto ? "Copy text" : "Copy"}
+          </Item>
+        )}
+        {canCopyPhoto && (
+          <Item onClick={onCopyPhoto}>
+            {icon("M4 16l4.6-4.6a2 2 0 012.8 0L16 16m-2-2l1.6-1.6a2 2 0 012.8 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z")}
+            Copy photo
+          </Item>
+        )}
+        {canDownload && (
+          <Item onClick={onDownload}>
+            {icon("M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M12 4v12m0 0l-4-4m4 4l4-4")}
+            Download
           </Item>
         )}
         {canEdit && (
