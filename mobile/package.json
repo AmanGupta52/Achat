@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@capacitor/app": "^8.1.2",
-    "@capacitor/browser": "^8.0.5",
+    "@capacitor/browser": "^9.0.2",
     "@capacitor/core": "^8.6.2",
     "@capacitor/local-notifications": "^8.3.1"
   },
