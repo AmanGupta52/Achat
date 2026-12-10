@@ -18,6 +18,6 @@
   },
   "devDependencies": {
     "@capacitor/android": "^8.6.2",
-    "@capacitor/cli": "^8.6.2"
+    "@capacitor/cli": "^9.1.0"
   }
 }
